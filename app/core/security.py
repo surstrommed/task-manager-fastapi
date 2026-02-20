@@ -1,55 +1,80 @@
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from jose import JWTError, jwt
 from passlib.context import CryptContext
-from app.core.config import settings
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+from app.core.config import settings
+from app.core.database import get_db
+from app.core.permissions import Permission, get_user_permissions
 
-# password hashing setup
-pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
+from app.models.user import User
+
+oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
+pwd_context = CryptContext(schemes=["argon2", "bcrypt"], deprecated="auto")
 
 def hash_password(password: str) -> str:
-    """Hash plain password."""
     return pwd_context.hash(password)
 
 def verify_password(plain_password: str, hashed_password: str) -> bool:
-    """Verify plain password against hashed hash."""
     return pwd_context.verify(plain_password, hashed_password)
 
-# JWT setup
-oauth2_scheme = OAuth2PasswordBearer(tokenUrl="auth/login")
-
-def create_access_token(
-    data: dict,
-    expires_delta: timedelta | None = None
-) -> str:
-    """Create a signed JWT access token."""
+def create_access_token(data: dict, expires_delta: timedelta | None = None) -> str:
     to_encode = data.copy()
-    expire = datetime.now(datetime.timezone.utc) + (expires_delta or timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES))
+    if expires_delta:
+        expire = datetime.now(timezone.utc) + expires_delta
+    else:
+        expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
     to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
-    return encoded_jwt
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm="HS256")
 
-def decode_access_token(token: str) -> dict:
-    """Decode JWT token and return payload."""
+def decode_token(token: str) -> dict:
     try:
-        payload = jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
-        return payload
+        return jwt.decode(token, settings.SECRET_KEY, algorithms=["HS256"])
     except JWTError:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
+        raise HTTPException(status_code=401, detail="Invalid token")
 
-async def get_current_user(token: str = Depends(oauth2_scheme)) -> dict:
-    """Validate and return current user data from JWT token."""
-    payload = decode_access_token(token)
+async def get_current_user(
+    token: str = Depends(oauth2_scheme),
+    db: AsyncSession = Depends(get_db)
+) -> User:
+    payload = decode_token(token)
     username: str = payload.get("sub")
-    if username is None:
+    if not username:
+        raise HTTPException(status_code=401, detail="Invalid token")
+    result = await db.execute(select(User).where(User.username == username))
+    user = result.scalars().first()
+    if not user or not user.is_active:
+        raise HTTPException(status_code=401, detail="User not found or inactive")
+    return user
+
+# RBAC Permission Dependencies
+def require_permission(permission: Permission):
+    async def permission_dependency(current_user: User = Depends(get_current_user)):
+        user_permissions = get_user_permissions(current_user.is_superuser)
+        if permission not in user_permissions:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Permission denied: {permission}"
+            )
+        return current_user
+    return permission_dependency
+
+def require_superuser(current_user: User = Depends(get_current_user)):
+    if not current_user.is_superuser:
         raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid authentication token",
-            headers={"WWW-Authenticate": "Bearer"},
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Superuser access required"
         )
-    return {"username": username}
+    return current_user
+
+def require_owner_or_superuser(owner_id: int):
+    async def owner_dependency(current_user: User = Depends(get_current_user)):
+        if current_user.id != owner_id and not current_user.is_superuser:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Access denied: Not owner or superuser"
+            )
+        return current_user
+    return owner_dependency

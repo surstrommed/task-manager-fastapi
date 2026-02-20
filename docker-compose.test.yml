@@ -1,0 +1,42 @@
+services:
+  test-db:
+    image: postgres:17
+    container_name: taskmanager-test-db
+    environment:
+      POSTGRES_USER: testuser
+      POSTGRES_PASSWORD: testpass
+      POSTGRES_DB: test_taskmanager
+    ports:
+      - "5433:5432"
+    volumes:
+      - postgres_data_test:/var/lib/postgresql/data
+    networks:
+      - taskmanager-network-test
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U testuser -d test_taskmanager"]
+      interval: 3s
+      timeout: 5s
+      retries: 5
+
+  test-redis:
+    image: redis:7-alpine
+    container_name: taskmanager-test-redis
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis_data_test:/data
+    networks:
+      - taskmanager-network-test
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data_test:
+  redis_data_test:
+
+networks:
+  taskmanager-network-test:
+    driver: bridge

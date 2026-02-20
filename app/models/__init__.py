@@ -1,6 +1,5 @@
-from app.db.base import Base
-from app.models.user import User
-from app.models.project import Project
-from app.models.task import Task
+from .user import User
+from .project import Project
+from .task import Task
 
-__all__ = ["Base", "User", "Project", "Task"]
+__all__ = ["User", "Project", "Task"]

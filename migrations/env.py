@@ -1,57 +1,39 @@
+import os
 import asyncio
 from logging.config import fileConfig
-
 from sqlalchemy import pool
 from sqlalchemy.ext.asyncio import create_async_engine
-
 from alembic import context
 from app.core.config import settings
-from app.models import Base
+from app.db.base import Base
 
-# Alembic config object
+connectable_url = settings.DATABASE_TEST_URL if os.getenv("TESTING") == "1" else settings.DATABASE_URL
+
 config = context.config
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+config.set_main_option("sqlalchemy.url", connectable_url)
 
-# Interpret the config file for Python logging.
-if config.config_file_name is not None:
+if config.config_file_name:
     fileConfig(config.config_file_name)
 
-# All model metadata here
 target_metadata = Base.metadata
 
-
-def run_migrations_offline() -> None:
-    """Run migrations in 'offline' mode."""
-    url = config.get_main_option("sqlalchemy.url")
-    context.configure(
-        url=url,
-        target_metadata=target_metadata,
-        literal_binds=True,
-        dialect_opts={"paramstyle": "named"},
-    )
-
-    with context.begin_transaction():
-        context.run_migrations()
-
-
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
-
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        compare_type=True,
+        compare_server_default=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
-
-async def run_migrations_online() -> None:
-    """Run migrations in 'online' mode with async engine."""
-    connectable = create_async_engine(settings.DATABASE_URL, poolclass=pool.NullPool)
-
+async def run_migrations_online():
+    connectable = create_async_engine(connectable_url, poolclass=pool.NullPool)
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)
-
     await connectable.dispose()
 
-
 if context.is_offline_mode():
-    run_migrations_offline()
+    do_run_migrations()
 else:
     asyncio.run(run_migrations_online())

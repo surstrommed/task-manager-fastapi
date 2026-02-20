@@ -1,5 +1,6 @@
 from sqlalchemy import Column, Integer, String, Boolean
-from app.core.database import Base
+from sqlalchemy.orm import relationship
+from app.db.base import Base
 
 class User(Base):
     __tablename__ = "users"
@@ -10,3 +11,6 @@ class User(Base):
     hashed_password = Column(String, nullable=False)
     is_active = Column(Boolean, default=True)
     is_superuser = Column(Boolean, default=False)
+
+    projects = relationship("Project", back_populates="owner", cascade="all, delete-orphan")
+    tasks = relationship("Task", back_populates="assignee", cascade="all, delete-orphan")

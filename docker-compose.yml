@@ -1,7 +1,7 @@
 services:
   postgres:
     image: postgres:17
-    container_name: taskmanager-db
+    container_name: taskmanager-db-dev
     restart: always
     environment:
       POSTGRES_USER: user
@@ -10,7 +10,25 @@ services:
     ports:
       - "5432:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - postgres_data_dev:/var/lib/postgresql/data
+    networks:
+      - taskmanager-network-dev
+
+  redis:
+    image: redis:7-alpine
+    container_name: taskmanager-redis-dev
+    restart: always
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data_dev:/data
+    networks:
+      - taskmanager-network-dev
 
 volumes:
-  postgres_data:
+  postgres_data_dev:
+  redis_data_dev:
+
+networks:
+  taskmanager-network-dev:
+    driver: bridge
